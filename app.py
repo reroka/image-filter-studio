@@ -570,11 +570,11 @@ with gr.Blocks() as demo:
             gr.Markdown("### 調整亮度、對比、頻域濾波器與快速特效套用")
             with gr.Row():
                 img_input = gr.Image(label="原圖 (支援手機相簿上傳或拍照)", type="numpy")
-                img_output = gr.Image(label="處理結果 (右上角可下載)", interactive=False)
+                img_output = gr.Image(label="處理結果 (右上角可下載)", interactive=False, format="png")
 
             with gr.Accordion("📊 即時 RGB / YUV 通道數值與直方圖監測", open=True):
                 with gr.Row():
-                    hist_output = gr.Image(label="即時 RGB & Y(明度) 直方圖", interactive=False, height=200)
+                    hist_output = gr.Image(label="即時 RGB & Y(明度) 直方圖", interactive=False, height=200, format="png")
                     stats_md = gr.Markdown("上傳圖片後，這裡會即時顯示 **RGB / YUV 平均值與標準差（對比度）** 的連動變化。")
 
             with gr.Tabs():
@@ -634,24 +634,24 @@ with gr.Blocks() as demo:
 
                     embed_info = gr.Markdown("上傳原圖後點擊「執行浮水印嵌入」。")
                     with gr.Row():
-                        f_resized_out = gr.Image(label="原圖 f(x,y) (256×256)", interactive=False)
+                        f_resized_out = gr.Image(label="原圖 f(x,y) (256×256)", interactive=False, format="png")
                         g_out = gr.Image(label="含浮水印結果 g(x,y)（請下載 PNG 避免壓縮破壞）", interactive=False, format="png")
 
                     with gr.Accordion("🔍 展開查看投影片各步驟中間圖（Permute / DCT / Reduce / Adjust / Embed）", open=True):
                         with gr.Row():
-                            w_vis = gr.Image(label="w(x,y) 二值 Logo (128×128)", interactive=False)
-                            wp_vis = gr.Image(label="1. Permute → wp(x,y)", interactive=False)
-                            F_vis = gr.Image(label="2. DCT → F(u,v)", interactive=False)
+                            w_vis = gr.Image(label="w(x,y) 二值 Logo (128×128)", interactive=False, format="png")
+                            wp_vis = gr.Image(label="1. Permute → wp(x,y)", interactive=False, format="png")
+                            F_vis = gr.Image(label="2. DCT → F(u,v)", interactive=False, format="png")
                         with gr.Row():
-                            B_vis = gr.Image(label="3. Reduce → Bj(l)", interactive=False)
-                            Bmod_vis = gr.Image(label="4. Adjust → Bj'(l)", interactive=False)
-                            G_vis = gr.Image(label="5. Embed → G(u,v)", interactive=False)
+                            B_vis = gr.Image(label="3. Reduce → Bj(l)", interactive=False, format="png")
+                            Bmod_vis = gr.Image(label="4. Adjust → Bj'(l)", interactive=False, format="png")
+                            G_vis = gr.Image(label="5. Embed → G(u,v)", interactive=False, format="png")
 
                 # 擷取子頁
                 with gr.Tab("2. 浮水印擷取 (Extracting)"):
                     with gr.Row():
                         g_in = gr.Image(label="含浮水印圖片 g(x,y)（無需原圖即可擷取）", type="numpy")
-                        wr_out = gr.Image(label="4. 反置亂還原 Logo → Wr(x,y)", interactive=False)
+                        wr_out = gr.Image(label="4. 反置亂還原 Logo → Wr(x,y)", interactive=False, format="png")
                     with gr.Row():
                         key_extract = gr.Number(value=2026, precision=0, label="還原密鑰 Key（填錯會還原成雜訊）")
                         mode_extract = gr.Radio(
@@ -674,10 +674,10 @@ with gr.Blocks() as demo:
                     extract_info = gr.Markdown("上傳含浮水印圖片，或從嵌入頁按「傳送到擷取頁」後執行。")
                     with gr.Accordion("🔍 展開查看擷取中間步驟（DCT / Reduce / Polarity / IDCT）", open=True):
                         with gr.Row():
-                            G_ext_vis = gr.Image(label="1. DCT → G(u,v)", interactive=False)
-                            B_ext_vis = gr.Image(label="2. Reduce → Bj'(l)", interactive=False)
-                            wp_ext_vis = gr.Image(label="3. Polarity → Wp'(x,y)", interactive=False)
-                            fr_out = gr.Image(label="5. IDCT → Target Image fr(x,y)", interactive=False)
+                            G_ext_vis = gr.Image(label="1. DCT → G(u,v)", interactive=False, format="png")
+                            B_ext_vis = gr.Image(label="2. Reduce → Bj'(l)", interactive=False, format="png")
+                            wp_ext_vis = gr.Image(label="3. Polarity → Wp'(x,y)", interactive=False, format="png")
+                            fr_out = gr.Image(label="5. IDCT → Target Image fr(x,y)", interactive=False, format="png")
 
     # =====================================================================
     # Part 5: Events Mapping & Binding
