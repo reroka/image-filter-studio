@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: pixelcodec-studio
+    runtime: python
+    plan: free
+    # 若所有 .py 檔放在子資料夾（例如 pixelcodec_studio/），請取消下行註解並修改路徑
+    # rootDir: pixelcodec_studio
+    buildCommand: pip install --no-cache-dir -r requirements.txt
+    startCommand: python app.py
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: MALLOC_ARENA_MAX
+        value: "2"
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
+      - key: MKL_NUM_THREADS
+        value: "1"
+      - key: GRADIO_ANALYTICS_ENABLED
+        value: "False"
+      - key: PYTHONUNBUFFERED
+        value: "1"
