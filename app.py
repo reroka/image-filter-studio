@@ -1770,13 +1770,13 @@ CUSTOM_CSS = """
 .app-header p { color: #cbd5e1 !important; margin: 0 !important; font-size: 0.92rem !important; }
 """
 
-with gr.Blocks(title="VCDemo Web — 整合型數位影像處理、壓縮與浮水印實驗室") as demo:
+with gr.Blocks(title="VCDemo Studio") as demo:
     orig_w_state = gr.State(None)
     prev_brightness = gr.State(0)
 
     gr.HTML("""
     <div class="app-header">
-      <h1>🧪 VCDemo Web Studio — 數位影像處理、視訊壓縮與安全浮水印實驗室</h1>
+      <h1> VCDemo Studio</h1>
       <p>涵蓋空間域濾波 · 純量/向量量化 · 色度次取樣 · 閉迴路 DPCM · DCT/WHT/Haar 轉換與 JPEG · 多層小波 DWT · 動態估測 ME/MC · 熵編碼與 R-D 率失真曲線 · DCT 數位浮水印</p>
     </div>
     """)
