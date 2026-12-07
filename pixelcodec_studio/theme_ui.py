@@ -220,7 +220,7 @@ label span, .label-wrap span {
 HEADER_HTML = """
 <div class="lecture-header">
   <div class="lecture-title-group">
-    <h1>PixelCodec Studio</h1>
+    <h1>VCDemo Studio</h1>
     <p class="lecture-subtitle">數位影像處理、訊號壓縮、視訊編碼與浮水印互動實驗室</p>
   </div>
   <span class="lecture-badge">DIP / VCDEMO / VIDEO / WATERMARK</span>
