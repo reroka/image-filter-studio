@@ -299,7 +299,7 @@ def generate_sample_image(kind="綜合測試圖"):
         x0 = 20 + idx * 36
         cv2.rectangle(img, (x0, 145), (x0 + 30, 200), col, -1)
     cv2.rectangle(img, (20, 212), (236, 242), (20, 20, 24), -1)
-    cv2.putText(img, "PIXELCODEC", (42, 234), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (245, 165, 25), 2, cv2.LINE_AA)
+    cv2.putText(img, "VCDEMO", (42, 234), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (245, 165, 25), 2, cv2.LINE_AA)
     return img
 
 
