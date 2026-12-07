@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: pixelcodec-studio
+    name: vcdemo-studio
     runtime: python
     plan: free
     # 若所有 .py 檔放在子資料夾（例如 pixelcodec_studio/），請取消下行註解並修改路徑
