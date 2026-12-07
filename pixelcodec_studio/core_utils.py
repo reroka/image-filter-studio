@@ -1,3 +1,4 @@
+import gc
 import os
 import math
 import zipfile
@@ -5,13 +6,17 @@ import tempfile
 import cv2
 import numpy as np
 
-# =====================================================================
-# Shared Limits & Quantization Tables
-# =====================================================================
-MAX_VIDEO_MB = 10.0
-MAX_VIDEO_FRAMES = 45
-VIDEO_PROC_W, VIDEO_PROC_H = 256, 192  # 必須為 16 的倍數（對應 16x16 宏區塊與 8x8 DCT）
+# 針對 Render 512 MB 免費方案調降上限（可由環境變數覆蓋，本機需要時也能調回）
+MAX_VIDEO_MB = float(os.environ.get("MAX_VIDEO_MB", "6.0"))
+MAX_VIDEO_FRAMES = int(os.environ.get("MAX_VIDEO_FRAMES", "24"))
+VIDEO_PROC_W, VIDEO_PROC_H = 256, 192
 
+
+def release_memory(*objs):
+    """主動清除大陣列參考並觸發 Python 垃圾回收。"""
+    del objs
+    gc.collect()
+    
 SAMPLE_IMAGE_CHOICES = [
     "綜合測試圖",
     "高頻同心圓 (Zone Plate)",
@@ -325,16 +330,17 @@ def generate_demo_video(kind="綜合平移與彈跳 (Default)"):
     w, h = VIDEO_PROC_W, VIDEO_PROC_H
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     frames = []
-    n_frames = 30
+    n_frames = min(24, MAX_VIDEO_FRAMES)  # 修改處 1：原本為 30
+    cut_t = n_frames // 2
 
     for t in range(n_frames):
         img = np.zeros((h, w, 3), dtype=np.uint8)
-        if kind == "場景切換 (Scene Cut)" and t >= 15:
+        if kind == "場景切換 (Scene Cut)" and t >= cut_t:
             # 後半段切換為完全不同色調與物件之場景
             img[:, :, 0] = np.clip(195 - 0.3 * yy, 0, 255).astype(np.uint8)
             img[:, :, 1] = np.clip(110 + 0.2 * xx, 0, 255).astype(np.uint8)
             img[:, :, 2] = np.clip(75 + 0.2 * yy, 0, 255).astype(np.uint8)
-            cx = int(210 - (t - 15) * 9)
+            cx = int(210 - (t - cut_t) * 9)
             cv2.rectangle(img, (cx - 28, 56), (cx + 28, 136), (30, 58, 138), -1)
             cv2.putText(img, "SCENE B", (18, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
             frames.append(img)
@@ -376,7 +382,11 @@ def generate_demo_video(kind="綜合平移與彈跳 (Default)"):
         frames.append(img)
 
     safe_tag = f"pixelcodec_demo_{abs(hash(kind)) % 10000}"
-    return save_frames_to_video(frames, fps=12.0, prefix=safe_tag)
+    # 修改處 2：寫檔後清空影格列表並回收記憶體
+    out_path = save_frames_to_video(frames, fps=12.0, prefix=safe_tag)
+    frames.clear()
+    gc.collect()
+    return out_path
 
 
 def extract_video_path(video_val):
