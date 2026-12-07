@@ -1,3 +1,4 @@
+import gc
 import math
 import gradio as gr
 import cv2
@@ -14,7 +15,6 @@ from core_utils import (
     JPEG_Q_CHROMA,
     to_gray_u8,
     calc_psnr,
-    calc_ssim,
     calc_entropy,
     fmt_psnr,
     make_error_heatmap,
@@ -66,7 +66,6 @@ def _search_single_block_fast(cur_blk, ref_pad, p, r0, c0, b, algo, use_sad, rec
     best_c = get_cost(0, 0)
 
     if algo == "三步搜尋 (TSS)":
-        # 標準 TSS：初始步長為 floor(p/2)（向下對齊 2 的冪次，例如 p=7->4, p=10->4）
         step = max(1, 1 << max(0, int(math.floor(math.log2(max(2, p // 2))))))
         while step >= 1:
             by, bx = cy, cx
@@ -98,7 +97,6 @@ def _search_single_block_fast(cur_blk, ref_pad, p, r0, c0, b, algo, use_sad, rec
             cy, cx = by, bx
             if record_path:
                 path.append((cy, cx))
-        # 最終小菱形精細搜尋 (SDSP)
         by, bx = cy, cx
         for oy, ox in sdsp:
             ny, nx = cy + oy, cx + ox
@@ -111,7 +109,6 @@ def _search_single_block_fast(cur_blk, ref_pad, p, r0, c0, b, algo, use_sad, rec
             path.append((cy, cx))
 
     else:
-        # 六角搜尋 (HEXBS)：大六角 6 點迭代 -> 小菱形 4 點精細收斂
         lhex = [(-2, -1), (-2, 1), (0, -2), (0, 2), (2, -1), (2, 1)]
         shex = [(-1, 0), (1, 0), (0, -1), (0, 1)]
         for _ in range(p * 2):
@@ -164,7 +161,6 @@ def compensate_plane(ref_u8, mv_y, mv_x, block_size, half_pel=False, mv_scale=1.
                 pred[r0:r0 + b, c0:c0 + b] = ref_pad[pad + r0 + dy:pad + r0 + dy + b, pad + c0 + dx:pad + c0 + dx + b]
         return np.clip(np.round(pred), 0, 255).astype(np.uint8)
 
-    # 半像素雙線性內插：先對參考平面做 2x 放大，再以步距 2 取樣
     ref_2x = cv2.resize(ref, (W * 2, H * 2), interpolation=cv2.INTER_LINEAR)
     pad2 = max_mv * 2 + 2
     ref_2x_pad = cv2.copyMakeBorder(ref_2x, pad2, pad2, pad2, pad2, cv2.BORDER_REPLICATE)
@@ -182,10 +178,7 @@ def compensate_plane(ref_u8, mv_y, mv_x, block_size, half_pel=False, mv_scale=1.
 
 
 def block_matching_me(ref_u8, cur_u8, algo, block_size, search_range, metric="SAD (絕對差和)", half_pel=False, track_block=None):
-    """
-    執行區塊比對動態估測，支援 FS / TSS / DS / HEXBS 與半像素精細化。
-    若提供 track_block=(br, bc)，額外回傳該區塊之搜尋路徑與完整 SAD 曲面。
-    """
+    """執行區塊比對動態估測，支援 FS / TSS / DS / HEXBS 與半像素精細化。"""
     h, w = ref_u8.shape
     b, p = int(block_size), int(search_range)
     bh, bw = h // b, w // b
@@ -236,7 +229,6 @@ def block_matching_me(ref_u8, cur_u8, algo, block_size, search_range, metric="SA
                 if rec_flag:
                     track_info = {"path": path}
 
-    # 若啟用半像素精度，針對每個區塊在最佳整數 MV 周圍 8 個半像素偏移進行雙線性精細化
     if half_pel:
         ref_2x = cv2.resize(ref, (W * 2, H * 2), interpolation=cv2.INTER_LINEAR)
         pad2 = 2 * p + 2
@@ -263,7 +255,6 @@ def block_matching_me(ref_u8, cur_u8, algo, block_size, search_range, metric="SA
                 mv_y[br, bc] = best_dy2 / 2.0
                 mv_x[br, bc] = best_dx2 / 2.0
 
-    # 若有指定追蹤區塊，計算該區塊完整 (2p+1)x(2p+1) SAD 曲面以對照全域最小值
     if t_br is not None:
         r0, c0 = t_br * b, t_bc * b
         cur_blk = cur[r0:r0 + b, c0:c0 + b]
@@ -332,26 +323,22 @@ def draw_sad_surface_and_path(track_info, algo):
     def to_px(dy, dx):
         return (int(round((dx + p + 0.5) * cell)), int(round((dy + p + 0.5) * cell)))
 
-    # 中心十字線 (0, 0)
     cx0, cy0 = to_px(0, 0)
     cv2.line(vis, (cx0, 0), (cx0, sz), (255, 255, 255), 1)
     cv2.line(vis, (0, cy0), (sz, cy0), (255, 255, 255), 1)
 
-    # 搜尋路徑箭頭
     for i in range(len(path) - 1):
         p1 = to_px(path[i][0], path[i][1])
         p2 = to_px(path[i + 1][0], path[i + 1][1])
         cv2.arrowedLine(vis, p1, p2, (255, 255, 255), 2, tipLength=0.28, line_type=cv2.LINE_AA)
         cv2.circle(vis, p1, 3, (245, 158, 11), -1)
 
-    # 全域最佳點（綠色方框）與演算法終點（紅點）
     gx, gy = to_px(g_dy, g_dx)
     cv2.rectangle(vis, (gx - 6, gy - 6), (gx + 6, gy + 6), (34, 197, 94), 2)
     fx, fy = to_px(f_dy, f_dx)
     cv2.circle(vis, (fx, fy), 5, (239, 68, 68), -1, cv2.LINE_AA)
     cv2.circle(vis, (fx, fy), 5, (255, 255, 255), 1, cv2.LINE_AA)
 
-    # 淺色圖例條
     bar = np.full((38, sz, 3), CHART_PALETTE["bg"], dtype=np.uint8)
     cv2.line(bar, (0, 0), (sz, 0), CHART_PALETTE["border"], 1)
     cv2.putText(bar, f"Red=Algo({f_dx:.1f},{f_dy:.1f}) | Grn=Global({g_dx},{g_dy})", (6, 15), cv2.FONT_HERSHEY_SIMPLEX, 0.34, CHART_PALETTE["text"], 1, cv2.LINE_AA)
@@ -416,7 +403,6 @@ def draw_gop_stats_chart_light(psnrs, bpps, frame_types, q_hist, buf_hist, enabl
         cv2.putText(canvas, f"Display Frame 0 .. {n - 1}", (pad_l + pw // 2 - 52, h - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.37, CHART_PALETTE["muted"], 1)
         return canvas
 
-    # 下方子圖：碼率控制 Buffer 水位 (%) 與動態調整 Q
     y2 = pad_t + ph1 + 32
     ph2 = 76
     cv2.rectangle(canvas, (pad_l, y2), (pad_l + pw, y2 + ph2), CHART_PALETTE["plot_bg"], -1)
@@ -455,7 +441,6 @@ def run_video_gop_codec(
     elif gop_pattern.startswith("IBBPBBP"):
         b_cnt = 2
 
-    # 步驟 1：決定每個顯示影格的類型（I / P / B）與場景切換偵測
     yuv_frames = [cv2.split(cv2.cvtColor(fr, cv2.COLOR_RGB2YCrCb)) for fr in frames]
     ftypes = ["P"] * n
     scene_cuts = []
@@ -479,11 +464,9 @@ def run_video_gop_codec(
                 if sad_avg > 34.0:
                     ftypes[i] = "I"
                     scene_cuts.append(i)
-                    # 確保場景切換前一格不是懸空的 B 影格
                     if ftypes[i - 1] == "B":
                         ftypes[i - 1] = "P"
 
-    # 步驟 2：建立編碼順序（先編 Anchor I/P，再編夾在兩 Anchor 間的 B 影格）
     coding_schedule = []
     anchors = [i for i, ft in enumerate(ftypes) if ft in ("I", "P")]
     prev_a = None
@@ -494,7 +477,6 @@ def run_video_gop_codec(
                 coding_schedule.append((b_idx, "B", prev_a, a_idx))
         prev_a = a_idx
 
-    # 虛擬碼率控制狀態
     target_bpp = float(target_kbps) * 1000.0 / max(VIDEO_PROC_W * VIDEO_PROC_H * fps, 1.0)
     buf_cap = max(target_bpp * 4.0, 1.0)
     buf_level = buf_cap * 0.5
@@ -512,9 +494,8 @@ def run_video_gop_codec(
     for idx, ftype, past_ref, fut_ref in coding_schedule:
         y_cur, cr_cur, cb_cur = yuv_frames[idx]
 
-        # CBR 動態調整 Q
         if enable_rc:
-            fill_ratio = buf_level / buf_cap  # 0.5 為理想平衡點
+            fill_ratio = buf_level / buf_cap
             delta_q = (0.5 - fill_ratio) * 28.0
             cur_q = float(np.clip(cur_q + delta_q, 6.0, 95.0))
             eff_q = cur_q
@@ -545,7 +526,6 @@ def run_video_gop_codec(
             res_r, bpp_res = _dct_quant_residual(res_y, T8, ql * 1.15)
             y_rec = np.clip(np.round(y_pred.astype(np.float32) + res_r), 0, 255).astype(np.uint8)
 
-            # 色度預測：可選沿用亮度 MV 縮半做色度動態補償，或直接做影格差
             pcr_h = cv2.resize(pcr_ref, (hw, hh), interpolation=cv2.INTER_AREA)
             pcb_h = cv2.resize(pcb_ref, (hw, hh), interpolation=cv2.INTER_AREA)
             if chroma_mc:
@@ -566,7 +546,6 @@ def run_video_gop_codec(
             mv_vis = draw_motion_vectors(frames[idx], mv_y, mv_x, 16, f"F{idx:02d} P-FRAME Q={int(eff_q)}", arrow_color=CHART_PALETTE["primary"])
 
         else:
-            # B-Frame：雙向預測（逐宏區塊挑選 Forward / Backward / Bi-Average 最低 SAD）
             py_ref, pcr_ref, pcb_ref = rec_yuv[past_ref]
             fy_ref, fcr_ref, fcb_ref = rec_yuv[fut_ref]
             mvy_f, mvx_f, pred_f, _, _ = block_matching_me(py_ref, y_cur, algo, 16, sr, "SAD (絕對差和)", half_pel=half_pel)
@@ -575,7 +554,7 @@ def run_video_gop_codec(
 
             y_pred = np.zeros_like(y_cur)
             bh, bw = VIDEO_PROC_H // 16, VIDEO_PROC_W // 16
-            mode_map = np.zeros((bh, bw), dtype=np.int32)  # 0=fwd, 1=bwd, 2=bi
+            mode_map = np.zeros((bh, bw), dtype=np.int32)
             cur_f = y_cur.astype(np.float32)
             for br in range(bh):
                 r0 = br * 16
@@ -599,7 +578,6 @@ def run_video_gop_codec(
             res_r, bpp_res = _dct_quant_residual(res_y, T8, ql * 1.30)
             y_rec = np.clip(np.round(y_pred.astype(np.float32) + res_r), 0, 255).astype(np.uint8)
 
-            # B 影格色度雙向平均補償
             pcr_h, pcb_h = cv2.resize(pcr_ref, (hw, hh), interpolation=cv2.INTER_AREA), cv2.resize(pcb_ref, (hw, hh), interpolation=cv2.INTER_AREA)
             fcr_h, fcb_h = cv2.resize(fcr_ref, (hw, hh), interpolation=cv2.INTER_AREA), cv2.resize(fcb_ref, (hw, hh), interpolation=cv2.INTER_AREA)
             if chroma_mc:
@@ -638,9 +616,13 @@ def run_video_gop_codec(
             buf_level = float(np.clip(buf_level + (frame_bpp - target_bpp), 0.0, buf_cap))
             buf_hist[idx] = (buf_level / buf_cap) * 100.0
 
-    rec_vid = save_frames_to_video(rec_frames, fps=fps, prefix="pixelcodec_gop_rec")
-    mv_vid = save_frames_to_video(mv_frames, fps=fps, prefix="pixelcodec_gop_mv")
+    rec_vid = save_frames_to_video(rec_frames, fps=fps, prefix="vcdemo_gop_rec")
+    mv_vid = save_frames_to_video(mv_frames, fps=fps, prefix="vcdemo_gop_mv")
     chart = draw_gop_stats_chart_light(psnrs, bpps, ftypes, q_hist, buf_hist, enable_rc)
+
+    # 立即釋放多組影格陣列並觸發垃圾回收（Render 512 MB 省記憶體關鍵）
+    del frames, yuv_frames, rec_yuv, rec_frames, mv_frames
+    gc.collect()
 
     avg_psnr = float(np.mean([p for p in psnrs if not math.isinf(p)])) if psnrs else 0.0
     avg_bpp = float(np.mean(bpps))
@@ -672,6 +654,8 @@ def run_video_frame_me(video_val, frame_idx, ref_offset, algo, block_size_str, s
 
     ref = to_gray_u8(frames[0])
     cur = to_gray_u8(frames[-1])
+    del frames
+
     b = int(block_size_str.split("×")[0])
     bh, bw = ref.shape[0] // b, ref.shape[1] // b
     t_rc = (int(np.clip(blk_r, 0, bh - 1)), int(np.clip(blk_c, 0, bw - 1)))
@@ -685,11 +669,9 @@ def run_video_frame_me(video_val, frame_idx, ref_offset, algo, block_size_str, s
     dfd_diff = make_error_heatmap(cur, pred, gain=4.0)
     surf_vis = draw_sad_surface_and_path(track_info, algo)
 
-    # MV 統計：零向量比例、越界比例、平均長度
     mag = np.sqrt(mv_x ** 2 + mv_y ** 2)
     zero_pct = float(np.mean(mag < 1e-3)) * 100.0
     avg_mag = float(np.mean(mag))
-    # 計算指向畫面外（使用到複製填充邊界）的區塊比例
     oob_cnt = 0
     for br in range(bh):
         for bc in range(bw):
@@ -707,6 +689,7 @@ def run_video_frame_me(video_val, frame_idx, ref_offset, algo, block_size_str, s
     f_mv = track_info["final_mv"]
     hit_txt = "命中全域最佳" if (abs(f_mv[0] - g_mv[0]) <= 0.5 and abs(f_mv[1] - g_mv[1]) <= 0.5) else "落入局部最小值 (Local Min)"
 
+    gc.collect()
     md = (
         f"### 單組影格動態估測分析（參考 `t-{k}={idx-k}` → 目標 `t={idx}`，{algo}，區塊 `{b}×{b}`）\n"
         f"| 項目 | 無補償直接影格差 | 動態補償後 (MC / DFD) |\n"
@@ -719,10 +702,10 @@ def run_video_frame_me(video_val, frame_idx, ref_offset, algo, block_size_str, s
 
 
 # =====================================================================
-# Part 4: Temporal Processing (Frame Rate Conversion & Temporal Denoising)
+# Part 4: Temporal Processing (Memory-Optimized for Render 512 MB)
 # =====================================================================
 def run_temporal_processing(video_val, tp_mode, noise_sigma):
-    frames, fps, err = load_video_frames_safe(video_val, start_frame=0, max_frames=24)
+    frames, fps, err = load_video_frames_safe(video_val, start_frame=0, max_frames=min(16, MAX_VIDEO_FRAMES))
     if err:
         return None, None, f"[ERROR] {err}"
 
@@ -731,26 +714,20 @@ def run_temporal_processing(video_val, tp_mode, noise_sigma):
         return None, None, "[ERROR] 至少需要 4 張影格才能進行時間域處理。"
 
     if tp_mode == "幀率轉換比較 (Repeat / Blend / MCFI)":
-        # 丟棄奇數影格模擬 1/2 幀率，再以三種方式重建奇數影格並與真實奇數影格對比
-        rep_frames, blend_frames, mcfi_frames = [], [], []
+        mcfi_frames = []
         p_rep, p_blend, p_mcfi = [], [], []
         mid_vis = None
 
         for i in range(n):
             if i % 2 == 0 or i == n - 1:
-                rep_frames.append(frames[i])
-                blend_frames.append(frames[i])
                 mcfi_frames.append(frames[i])
             else:
                 prev_f, next_f = frames[i - 1], frames[i + 1]
-                # 1. Repeat
-                f_rep = prev_f.copy()
-                # 2. Frame Blending
+                f_rep = prev_f
                 f_blend = np.clip(np.round(0.5 * prev_f.astype(np.float32) + 0.5 * next_f.astype(np.float32)), 0, 255).astype(np.uint8)
-                # 3. MCFI (動態補償中點內插：由 prev->next 估測 MV，取 0.5*MV 雙向補償平均)
+
                 y_prev, y_next = to_gray_u8(prev_f), to_gray_u8(next_f)
                 mvy, mvx, _, _, _ = block_matching_me(y_prev, y_next, "菱形搜尋 (Diamond Search)", 16, 10, "SAD (絕對差和)", half_pel=False)
-                # 逐色通道做前向 +0.5*MV 與後向 -0.5*MV 補償平均
                 ch_mcfi = []
                 for c in range(3):
                     fwd_c = compensate_plane(prev_f[:, :, c], -mvy, -mvx, 16, half_pel=True, mv_scale=0.5)
@@ -758,8 +735,6 @@ def run_temporal_processing(video_val, tp_mode, noise_sigma):
                     ch_mcfi.append(np.clip(np.round(0.5 * fwd_c.astype(np.float32) + 0.5 * bwd_c.astype(np.float32)), 0, 255).astype(np.uint8))
                 f_mcfi = cv2.merge(ch_mcfi)
 
-                rep_frames.append(f_rep)
-                blend_frames.append(f_blend)
                 mcfi_frames.append(f_mcfi)
                 p_rep.append(calc_psnr(frames[i], f_rep))
                 p_blend.append(calc_psnr(frames[i], f_blend))
@@ -772,7 +747,9 @@ def run_temporal_processing(video_val, tp_mode, noise_sigma):
                         cv2.putText(strip, lbl, (x0 + 6, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.43, CHART_PALETTE["primary"], 1, cv2.LINE_AA)
                     mid_vis = strip
 
-        out_vid = save_frames_to_video(mcfi_frames, fps=fps, prefix="pixelcodec_mcfi")
+        out_vid = save_frames_to_video(mcfi_frames, fps=fps, prefix="vcdemo_mcfi")
+        del frames, mcfi_frames
+        gc.collect()
         md = (
             f"### 時間次取樣與幀率轉換比較（丟棄 50% 奇數影格後重建，共 `{len(p_mcfi)}` 張內插影格）\n"
             f"| 重建方式 | 平均 PSNR | 視覺特性 |\n"
@@ -783,50 +760,50 @@ def run_temporal_processing(video_val, tp_mode, noise_sigma):
         )
         return out_vid, mid_vis, md
 
-    # Mode 2: Temporal Denoising (Spatial vs Temporal Avg vs MCTF)
+    # Mode 2: 時間域去雜訊（僅保留 mctf_frames 寫檔）
     rng = np.random.default_rng(2026)
     sig = max(1.0, float(noise_sigma))
     noisy = [np.clip(fr.astype(np.float32) + rng.normal(0.0, sig, fr.shape), 0, 255).astype(np.uint8) for fr in frames]
 
-    sp_frames, ta_frames, mctf_frames = [], [], []
+    mctf_frames = []
     p_noisy, p_sp, p_ta, p_mctf = [], [], [], []
     mid_vis = None
 
     for i in range(n):
-        f_sp = cv2.GaussianBlur(noisy[i], (5, 5), 1.1)
         if i == 0 or i == n - 1:
-            f_ta = noisy[i]
-            f_mctf = noisy[i]
-        else:
-            f_ta = np.clip(np.round((noisy[i - 1].astype(np.float32) + noisy[i].astype(np.float32) + noisy[i + 1].astype(np.float32)) / 3.0), 0, 255).astype(np.uint8)
-            y_cur = to_gray_u8(noisy[i])
-            mvy_p, mvx_p, _, _, _ = block_matching_me(to_gray_u8(noisy[i - 1]), y_cur, "菱形搜尋 (Diamond Search)", 16, 8, "SAD (絕對差和)")
-            mvy_n, mvx_n, _, _, _ = block_matching_me(to_gray_u8(noisy[i + 1]), y_cur, "菱形搜尋 (Diamond Search)", 16, 8, "SAD (絕對差和)")
-            ch_out = []
-            for c in range(3):
-                cp = compensate_plane(noisy[i - 1][:, :, c], mvy_p, mvx_p, 16, half_pel=False).astype(np.float32)
-                cn = compensate_plane(noisy[i + 1][:, :, c], mvy_n, mvx_n, 16, half_pel=False).astype(np.float32)
-                cc = noisy[i][:, :, c].astype(np.float32)
-                ch_out.append(np.clip(np.round(0.25 * cp + 0.50 * cc + 0.25 * cn), 0, 255).astype(np.uint8))
-            f_mctf = cv2.merge(ch_out)
+            mctf_frames.append(noisy[i])
+            continue
 
-            p_noisy.append(calc_psnr(frames[i], noisy[i]))
-            p_sp.append(calc_psnr(frames[i], f_sp))
-            p_ta.append(calc_psnr(frames[i], f_ta))
-            p_mctf.append(calc_psnr(frames[i], f_mctf))
+        f_sp = cv2.GaussianBlur(noisy[i], (5, 5), 1.1)
+        f_ta = np.clip(np.round((noisy[i - 1].astype(np.float32) + noisy[i].astype(np.float32) + noisy[i + 1].astype(np.float32)) / 3.0), 0, 255).astype(np.uint8)
+        y_cur = to_gray_u8(noisy[i])
+        mvy_p, mvx_p, _, _, _ = block_matching_me(to_gray_u8(noisy[i - 1]), y_cur, "菱形搜尋 (Diamond Search)", 16, 8, "SAD (絕對差和)")
+        mvy_n, mvx_n, _, _, _ = block_matching_me(to_gray_u8(noisy[i + 1]), y_cur, "菱形搜尋 (Diamond Search)", 16, 8, "SAD (絕對差和)")
 
-            if mid_vis is None and i == n // 2:
-                strip = np.hstack([noisy[i], f_sp, f_ta, f_mctf])
-                for x0, lbl in ((6, f"Noisy s={int(sig)}"), (VIDEO_PROC_W + 6, "Spatial Blur"), (VIDEO_PROC_W * 2 + 6, "Temporal Avg"), (VIDEO_PROC_W * 3 + 6, "MCTF (Motion-Comp)")):
-                    cv2.rectangle(strip, (x0, 6), (x0 + 165, 25), (255, 255, 255), -1)
-                    cv2.putText(strip, lbl, (x0 + 6, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.42, CHART_PALETTE["primary"], 1, cv2.LINE_AA)
-                mid_vis = strip
-
-        sp_frames.append(f_sp)
-        ta_frames.append(f_ta)
+        ch_out = []
+        for c in range(3):
+            cp = compensate_plane(noisy[i - 1][:, :, c], mvy_p, mvx_p, 16, half_pel=False).astype(np.float32)
+            cn = compensate_plane(noisy[i + 1][:, :, c], mvy_n, mvx_n, 16, half_pel=False).astype(np.float32)
+            cc = noisy[i][:, :, c].astype(np.float32)
+            ch_out.append(np.clip(np.round(0.25 * cp + 0.50 * cc + 0.25 * cn), 0, 255).astype(np.uint8))
+        f_mctf = cv2.merge(ch_out)
         mctf_frames.append(f_mctf)
 
-    out_vid = save_frames_to_video(mctf_frames, fps=fps, prefix="pixelcodec_mctf")
+        p_noisy.append(calc_psnr(frames[i], noisy[i]))
+        p_sp.append(calc_psnr(frames[i], f_sp))
+        p_ta.append(calc_psnr(frames[i], f_ta))
+        p_mctf.append(calc_psnr(frames[i], f_mctf))
+
+        if mid_vis is None and i == n // 2:
+            strip = np.hstack([noisy[i], f_sp, f_ta, f_mctf])
+            for x0, lbl in ((6, f"Noisy s={int(sig)}"), (VIDEO_PROC_W + 6, "Spatial Blur"), (VIDEO_PROC_W * 2 + 6, "Temporal Avg"), (VIDEO_PROC_W * 3 + 6, "MCTF (Motion-Comp)")):
+                cv2.rectangle(strip, (x0, 6), (x0 + 165, 25), (255, 255, 255), -1)
+                cv2.putText(strip, lbl, (x0 + 6, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.42, CHART_PALETTE["primary"], 1, cv2.LINE_AA)
+            mid_vis = strip
+
+    out_vid = save_frames_to_video(mctf_frames, fps=fps, prefix="vcdemo_mctf")
+    del frames, noisy, mctf_frames
+    gc.collect()
     md = (
         f"### 時間域去雜訊比較（加入高斯雜訊 `σ={int(sig)}`，3 影格滑動視窗）\n"
         f"| 去雜訊方式 | 平均 PSNR | 說明 |\n"
@@ -859,7 +836,11 @@ def build_tab06_video():
         with gr.Tab("視訊 GOP 編解碼 (I/P/B、半像素、碼率控制)"):
             with gr.Row(equal_height=False):
                 with gr.Column(scale=4, min_width=330, elem_classes=["ctrl-panel"]):
-                    vid_in = gr.Video(label=f"輸入影片 (上限 {MAX_VIDEO_MB:.0f} MB，自動縮放 {VIDEO_PROC_W}×{VIDEO_PROC_H})", sources=["upload"], height=210)
+                    vid_in = gr.Video(
+                        label=f"輸入影片 (上限 {MAX_VIDEO_MB:.0f} MB，自動縮放 {VIDEO_PROC_W}×{VIDEO_PROC_H})",
+                        sources=["upload"],
+                        height=210,
+                    )
                     with gr.Row():
                         vid_demo_dd = gr.Dropdown(choices=DEMO_VIDEO_CHOICES, value=DEMO_VIDEO_CHOICES[0], label="內建測試影片", scale=3)
                         vid_demo_btn = gr.Button("載入", size="sm", scale=1)
@@ -869,8 +850,8 @@ def build_tab06_video():
                         vid_gop = gr.Slider(1, 18, value=9, step=1, label="GOP 間隔 (I 影格週期)")
                         vid_q = gr.Slider(5, 95, value=35, step=5, label="初始量化品質 Q")
                     with gr.Row():
-                        vid_start = gr.Slider(0, 30, value=0, step=1, label="起始影格")
-                        vid_max_frames = gr.Slider(8, MAX_VIDEO_FRAMES, value=24, step=2, label="處理影格數")
+                        vid_start = gr.Slider(0, max(1, MAX_VIDEO_FRAMES - 4), value=0, step=1, label="起始影格")
+                        vid_max_frames = gr.Slider(8, MAX_VIDEO_FRAMES, value=16, step=2, label="處理影格數")
 
                     vid_algo = gr.Dropdown(choices=ME_ALGO_CHOICES, value="菱形搜尋 (Diamond Search)", label="動態估測演算法")
                     vid_sr = gr.Slider(4, 14, value=8, step=2, label="搜尋半徑 p")
@@ -896,13 +877,13 @@ def build_tab06_video():
         with gr.Tab("動態估測比較與搜尋路徑視覺化 (ME / SAD 曲面)"):
             with gr.Row(equal_height=False):
                 with gr.Column(scale=4, min_width=330, elem_classes=["ctrl-panel"]):
-                    me_vid_in = gr.Video(label="輸入影片 (上限 10 MB)", sources=["upload"], height=200)
+                    me_vid_in = gr.Video(label=f"輸入影片 (上限 {MAX_VIDEO_MB:.0f} MB)", sources=["upload"], height=200)
                     with gr.Row():
                         me_demo_dd = gr.Dropdown(choices=DEMO_VIDEO_CHOICES, value=DEMO_VIDEO_CHOICES[0], label="內建測試影片", scale=3)
                         me_demo_btn = gr.Button("載入", size="sm", scale=1)
 
                     with gr.Row():
-                        me_frame_idx = gr.Slider(1, 29, value=6, step=1, label="目標影格 t (依影片長度動態調整)")
+                        me_frame_idx = gr.Slider(1, max(2, MAX_VIDEO_FRAMES - 1), value=5, step=1, label="目標影格 t (依影片長度動態調整)")
                         me_ref_offset = gr.Slider(1, 5, value=1, step=1, label="參考距離 k (比對 t-k)")
                     me_algo = gr.Radio(choices=ME_ALGO_CHOICES, value="三步搜尋 (TSS)", label="區塊比對搜尋演算法")
                     with gr.Row():
@@ -931,7 +912,7 @@ def build_tab06_video():
         with gr.Tab("時間濾波與幀率轉換 (MCFI / MCTF)"):
             with gr.Row(equal_height=False):
                 with gr.Column(scale=4, min_width=330, elem_classes=["ctrl-panel"]):
-                    tp_vid_in = gr.Video(label="輸入影片 (上限 10 MB)", sources=["upload"], height=200)
+                    tp_vid_in = gr.Video(label=f"輸入影片 (上限 {MAX_VIDEO_MB:.0f} MB)", sources=["upload"], height=200)
                     with gr.Row():
                         tp_demo_dd = gr.Dropdown(choices=DEMO_VIDEO_CHOICES, value=DEMO_VIDEO_CHOICES[0], label="內建測試影片", scale=3)
                         tp_demo_btn = gr.Button("載入", size="sm", scale=1)
