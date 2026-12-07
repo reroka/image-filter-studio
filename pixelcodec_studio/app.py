@@ -1,5 +1,9 @@
 import os
+import cv2
 import gradio as gr
+
+# 關閉 OpenCV 內部多執行緒池，減少 Linux 容器記憶體碎片化
+cv2.setNumThreads(1)
 
 from theme_ui import LECTURE_THEME, LECTURE_CSS, HEADER_HTML
 from core_utils import SAMPLE_IMAGE_CHOICES, normalize_rgb, generate_sample_image
@@ -22,9 +26,11 @@ NAV_ITEMS = [
     "08 數位浮水印與強健度",
 ]
 
-with gr.Blocks(title="PixelCodec Studio") as demo:
-    # 跨分頁共用的全域影像狀態（預設載入綜合測試圖，任一頁皆可直接讀取）
-    shared_img_state = gr.State(generate_sample_image("綜合測試圖"))
+_INIT_SAMPLE = generate_sample_image("綜合測試圖")
+
+with gr.Blocks(title="VCDemo Studio") as demo:
+    # 跨分頁共用的全域影像狀態
+    shared_img_state = gr.State(_INIT_SAMPLE)
 
     # ==================== 左側講義風導覽側邊欄 ====================
     with gr.Sidebar(open=True, width=265):
@@ -38,7 +44,7 @@ with gr.Blocks(title="PixelCodec Studio") as demo:
 
         gr.HTML('<div class="sidebar-nav-title" style="margin-top:14px;">全域共用測試影像</div>')
         sidebar_preview = gr.Image(
-            value=generate_sample_image("綜合測試圖"),
+            value=_INIT_SAMPLE,
             label="目前共用圖（可直接上傳覆蓋）",
             type="numpy",
             height=155,
@@ -105,10 +111,11 @@ with gr.Blocks(title="PixelCodec Studio") as demo:
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
+    demo.queue(default_concurrency_limit=1, max_size=4)
     demo.launch(
         theme=LECTURE_THEME,
         css=LECTURE_CSS,
-        max_file_size="10mb",
+        max_file_size="6mb",
         server_name="0.0.0.0",
         server_port=port,
     )
